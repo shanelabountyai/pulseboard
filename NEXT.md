@@ -43,16 +43,18 @@ Delete org) moved to the right edge beside Account; the Billing prop now carries
 
 `npm run seed:generate`, then `/demo` → `owner@demo.seed.test` (demo-flagged, TOTP-enrolled, created by the seed).
 
-## Foundation upgrade (2026-10-19)
+## Foundation upgrade (2026-11-04)
 
-saas-foundation v1.2.1 → v1.3.0 (security: INV-22, INV-28; `scorekeeper` role, migration `20261014000000_role_scorekeeper`)
-is merged to main (PR #1, aba1b32). Still to do: `npm run db:migrate` on the laptop's dev database, then update
-pulseboard's row in the template's `CLONES.md` (the row still reads v1.2.0 there).
-`foundation:drift` needs the `v1.3.0` tag locally: `git fetch template --tags` first, or it fails with `bad revision`.
+saas-foundation v1.3.0 → v1.4.0 (includes v1.3.1, `security:` next/eslint-config-next 16.3.6 → 16.3.8, due 2026-10-27, late)
+is on branch `foundation-v1.4.0`, awaiting merge. v1.4.0 adds `filterListedOrgs` to `src/app/org-hooks.ts`; pulseboard keeps
+the template default (`return orgs`): it hides no orgs. No migration. Conflicts: only `CLONES.md` and `NEXT.md` (template-only
+docs), kept as pulseboard's. Gate: typecheck, lint, 234/234 tests, `foundation:drift` clean against v1.4.0, `npm run build`.
+After merge: update pulseboard's row in the template's `CLONES.md`. (v1.3.0 merged 2026-10-19, PR #1.)
+2026-11-04: v1.4.1 (`security:` next 16.4.5, zod 4.6.7, prisma 7.10.1) added to the same branch; `npm audit --omit=dev` 0, gate green, 234/234 tests.
 
 ## Overnight hardening (2026-10-20)
 
 Branch `overnight/2026-10-20-hardening` (draft PR): ingest no longer fails a batch on a row holding U+0000 or an unpaired
-surrogate (D-025), the body cap counts bytes, an impossible dashboard date param no longer 500s, and new tests for
+surrogate (D-029), the body cap counts bytes, an impossible dashboard date param no longer 500s, and new tests for
 ingest boundaries, rollups, 4-5 step funnels, retention bounds, the cron tick and the dashboard page. The PR lists the
 open issues it found but did not fix.

@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '@/core/db';
 import { advanceClock, now } from '@/core/clock';
 import { newToken, hashToken } from '@/core/tokens';
+import { KEY_PREFIX } from '@/modules/apikeys/keys';
 import { POST } from '@/app/ingest/route';
 import { MAX_BODY_BYTES, readBodyCapped } from '@/lib/ingest';
 
@@ -10,10 +11,10 @@ let orgId: string;
 
 beforeEach(async () => {
   advanceClock(0);
-  await db.$executeRaw`TRUNCATE "Event", "DeadLetterEvent", "WriteKey", "Org" CASCADE`;
+  await db.$executeRaw`TRUNCATE "Event", "DeadLetterEvent", "ApiKey", "Org" CASCADE`;
   orgId = (await db.org.create({ data: { slug: 'test-org', name: 'Test Org' } })).id;
-  key = newToken();
-  await db.writeKey.create({ data: { orgId, keyHash: hashToken(key) } });
+  key = KEY_PREFIX + newToken();
+  await db.apiKey.create({ data: { orgId, label: 'test', scopes: ['ingest'], prefix: key.slice(0, 10), keyHash: hashToken(key), createdById: crypto.randomUUID() } });
 });
 afterAll(() => db.$disconnect());
 
@@ -26,11 +27,20 @@ const post = (body: unknown, auth = `Bearer ${key}`) =>
   }));
 
 describe('POST /ingest', () => {
-  it('rejects a missing, wrong or revoked write key with 401', async () => {
-    expect((await post({ events: [ev()] }, '')).status).toBe(401);
+  it('rejects a missing, wrong or revoked key with a problem+json 401', async () => {
+    const res = await post({ events: [ev()] }, '');
+    expect(res.status).toBe(401);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
     expect((await post({ events: [ev()] }, 'Bearer nope')).status).toBe(401);
-    await db.writeKey.updateMany({ data: { revokedAt: now() } });
+    expect((await post({ events: [ev()] }, `Bearer pk_${newToken()}`)).status).toBe(401); // the retired D-003 format
+    await db.apiKey.updateMany({ data: { revokedAt: now() } });
     expect((await post({ events: [ev()] })).status).toBe(401);
+    expect(await db.event.count()).toBe(0);
+  });
+
+  it('refuses a key without the ingest scope with 403', async () => {
+    await db.apiKey.updateMany({ data: { scopes: ['read', 'write'] } });
+    expect((await post({ events: [ev()] })).status).toBe(403);
     expect(await db.event.count()).toBe(0);
   });
 
@@ -281,17 +291,18 @@ describe('ingest validation boundaries', () => {
 
   it('scopes event_id dedupe to the org: the same id in two orgs is two events', async () => {
     const other = await db.org.create({ data: { slug: 'other', name: 'Other' } });
-    const otherKey = newToken();
-    await db.writeKey.create({ data: { orgId: other.id, keyHash: hashToken(otherKey) } });
+    const otherKey = KEY_PREFIX + newToken();
+    await db.apiKey.create({ data: { orgId: other.id, label: 'other', scopes: ['ingest'], prefix: otherKey.slice(0, 10), keyHash: hashToken(otherKey), createdById: crypto.randomUUID() } });
     await post({ events: [ev({ event_id: 'shared' })] });
     expect(await (await post({ events: [ev({ event_id: 'shared' })] }, `Bearer ${otherKey}`)).json()).toMatchObject({ accepted: 1, duplicates: 0 });
     expect(await db.event.count()).toBe(2);
   });
 
-  it('requires exactly "Bearer <key>": another scheme, a lowercase scheme or trailing junk is a 401', async () => {
-    for (const auth of [`Basic ${key}`, `bearer ${key}`, `Bearer ${key} extra`, key]) {
+  it('requires "Bearer <key>": another scheme, trailing junk or a bare key is a 401; the scheme is case-insensitive (D-025)', async () => {
+    for (const auth of [`Basic ${key}`, `Bearer ${key} extra`, key]) {
       expect((await post({ events: [ev()] }, auth)).status).toBe(401);
     }
     expect(await db.event.count()).toBe(0);
+    expect((await post({ events: [ev()] }, `bearer ${key}`)).status).toBe(200);
   });
 });

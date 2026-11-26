@@ -31,6 +31,26 @@ Working on the template itself: `npm run dev:template` serves on :4100.
 set `PGUSER`/`PGPASSWORD` or `LOCAL_PG_URL_BASE` for a different Postgres. Real keys (Resend, Stripe, Twilio) are optional
 and go in `.env.local`; without them email is captured in the database, billing uses a mock, and SMS is off.
 
+### Row-level security on Neon (optional, `RLS_MODE=enforce`)
+
+`db:setup` gives you two roles locally: the owner (`DATABASE_URL` while RLS is off, `DATABASE_URL_SYSTEM`, `DIRECT_URL`) and
+`<name>_app_rw` with `NOBYPASSRLS` (`DATABASE_URL_APP_RW`). To enforce locally, set `DATABASE_URL` to the app_rw URL and
+`RLS_MODE=enforce` together: app_rw with RLS off sees no org rows, because off mode sets no org. On Neon, the role the console creates is a `neon_superuser` with `BYPASSRLS`, so the app role is made
+in SQL, as the owner, on the branch:
+
+```sql
+CREATE ROLE app_rw LOGIN PASSWORD '<generate one>' NOBYPASSRLS NOSUPERUSER;
+GRANT USAGE ON SCHEMA public TO app_rw;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_rw;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_rw;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_rw;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO app_rw;
+```
+
+Then in Vercel: `DATABASE_URL` = app_rw through the pooler (`-pooler` host), `DATABASE_URL_SYSTEM` = the owner through the pooler,
+`DIRECT_URL` = the owner without the pooler, `RLS_MODE=enforce`. Run `npm run rls:policies` once for your own org-owned models and
+commit the migration; INV-30 fails until you do. The pooler accepts an SQL-created role (spike S4a ran through it).
+
 ## Commands
 
 | Command | What it does |
@@ -43,7 +63,7 @@ and go in `.env.local`; without them email is captured in the database, billing 
 | `npm run foundation:drift` | in a clone: fails if a template-owned file was edited |
 | `npm run foundation:status` | in a clone: current vs latest release, and any `security:` changelog entries between |
 | `npm run foundation:check-modules` | builds a scratch copy with both modules deleted (CI runs it) |
-| `npm run key:create -- <orgSlug>` | mints a `/ingest` write key and prints it once |
+| `npm run key:create -- <orgSlug>` | issues an `api_` key with the `ingest` scope for `/ingest` and prints it once (Settings → API keys does the same) |
 | `npm run rollups:run` | rebuilds the UTC days dirtied since each org's watermark (also runs on the `/api/cron` tick) |
 | `npm run rollups:verify` | rollup count/uniques vs. raw events per (org, day, event); exits 1 on drift |
 | `npm run bench:rollups [-- N]` | ingests N events (default 100k) into a throwaway org, times ingest + one rollup run, verifies, deletes it |
@@ -81,7 +101,9 @@ Every run below stored exactly the accepted rows, and a replayed batch came back
 
 - `src/core/`: env, db, auth, tenancy, authz, audit, tokens, email, share links, cron. Never imports from `src/modules` or `src/app` (lint-enforced).
 - `src/modules/{billing,notifications}/`: optional, deletable.
-- `src/app/`: routes. `src/app/cron-jobs.ts` is where a clone adds its own cron work.
+- `src/app/`: routes. `src/app/cron-jobs.ts` is where a clone adds its own cron work. `src/app/org-hooks.ts` holds the
+  clone's org hooks: `beforeOrgDelete` (runs before an org is deleted; throwing stops it) and `filterListedOrgs` (which of a
+  user's orgs `/onboarding` and `/demo` list; default all, and it can only hide, never add — D-22).
 - `prisma/schema/`: `core.prisma` plus one file per module. A clone's tables get their own file and migrations.
 - `tests/invariants/`: the security rules as tests. `tests/fixtures/app.ts` holds a clone's harness rows.
 
@@ -90,8 +112,11 @@ Every run below stored exactly the accepted rows, and a replayed batch came back
 Delete the paths listed for it in `scripts/foundation-modules.ts`, and the lines marked `// billing` or `// notifications`
 (`{/* billing */}` in `layout.tsx`) in `prisma/schema/core.prisma`, `src/app/cron-jobs.ts` and `src/app/o/[org]/layout.tsx` —
 that includes the module's nav link, so it goes with the rest.
-`foundation:check-modules` does exactly this in a scratch copy and requires validate, typecheck, build and drift to pass.
-The module's tables stay in the migration history; drop them with a clone migration if you want them gone.
+`foundation:check-modules` does exactly this in a scratch copy (`removeModule()` in `scripts/foundation-modules.ts`) and
+requires validate, typecheck, the module-tooling unit tests, build and drift to pass.
+The module's tables stay in the migration history; drop them with a clone migration if you want them gone. Date that
+migration after the template's newest migration: the RLS policy migrations up to `20261108000002` `ALTER` module tables
+unguarded. Policy migrations from 1.6.2 on skip a module table that no longer exists.
 
 If your own code imports a module outside the marked lines (a clone's own routes or lib files, not just
 `cron-jobs.ts`/`org-hooks.ts`), list it in `src/app/required-modules.ts`. `check-modules` leaves a required module in
