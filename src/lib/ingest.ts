@@ -33,7 +33,8 @@ const eventSchema = z.object({
 function deadLetterPayload(row: unknown): string {
   try {
     return (JSON.stringify(row) ?? 'null').replace(UNSTORABLE_JSON, '$1\\ufffd');
-  } catch {
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
     return '{"unserializable":true}'; // nested past the JSON serializer's stack depth
   }
 }
@@ -85,8 +86,10 @@ export async function ingest(orgId: string, rows: unknown[]): Promise<IngestResu
     let p: ReturnType<typeof eventSchema.safeParse>;
     try {
       p = eventSchema.safeParse(row);
-    } catch {
+    } catch (e) {
       // A row nested past the serializer's stack depth throws inside validation; it is one bad row, not a bad batch.
+      // Anything else is a bug and must surface, not be dead-lettered under the wrong reason.
+      if (!(e instanceof RangeError)) throw e;
       return void bad.push({ index, payload: deadLetterPayload(row), reason: 'event: could not be processed (nested too deeply)' });
     }
     let reason = p.success ? null : p.error.issues.map((i) => `${i.path.join('.') || 'event'}: ${i.message}`).join('; ');
