@@ -1,6 +1,6 @@
 // public: authenticated by an API key with the `ingest` scope (D-025), not a session
 import { requireApiKey } from '@/modules/apikeys/api';
-import { ingest, MAX_BATCH, MAX_BODY_BYTES } from '@/lib/ingest';
+import { ingest, MAX_BATCH, readBodyCapped } from '@/lib/ingest';
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 
@@ -11,8 +11,8 @@ export async function POST(req: Request) {
   const ctx = await requireApiKey(req, 'ingest');
   if (ctx instanceof Response) return ctx;
 
-  const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) return fail(413, 'body larger than 1MB');
+  const text = await readBodyCapped(req);
+  if (text === null) return fail(413, 'body larger than 1MB');
   let body: unknown;
   try {
     body = JSON.parse(text);

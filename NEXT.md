@@ -51,3 +51,10 @@ the template default (`return orgs`): it hides no orgs. No migration. Conflicts:
 docs), kept as pulseboard's. Gate: typecheck, lint, 234/234 tests, `foundation:drift` clean against v1.4.0, `npm run build`.
 After merge: update pulseboard's row in the template's `CLONES.md`. (v1.3.0 merged 2026-10-19, PR #1.)
 2026-11-04: v1.4.1 (`security:` next 16.4.5, zod 4.6.7, prisma 7.10.1) added to the same branch; `npm audit --omit=dev` 0, gate green, 234/234 tests.
+
+## Overnight hardening (2026-10-20)
+
+Branch `overnight/2026-10-20-hardening` (draft PR): ingest no longer fails a batch on a row holding U+0000 or an unpaired
+surrogate (D-029), the body cap counts bytes, an impossible dashboard date param no longer 500s, and new tests for
+ingest boundaries, rollups, 4-5 step funnels, retention bounds, the cron tick and the dashboard page. The PR lists the
+open issues it found but did not fix.
